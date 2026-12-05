@@ -1,0 +1,9 @@
+services:
+  klasifikasi-sepatu-lab:
+    build: .
+    container_name: klasifikasi_sepatu_lab_utm
+    ports:
+      - "8029:8029"
+    environment:
+      PORT: "8029"
+    restart: unless-stopped
