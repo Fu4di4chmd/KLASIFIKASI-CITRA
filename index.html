@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LAB-CV // UTM — Deteksi Kerapian Alas Kaki Pintu Lab</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #090d16;
+      color: #e2e8f0;
+    }
+    .font-mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    .drop-active {
+      border-color: #38bdf8 !important;
+      background-color: rgba(56, 189, 248, 0.08) !important;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0f172a;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 3px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col selection:bg-sky-500 selection:text-slate-950">
+
+  <!-- Toast Notification -->
+  <div id="toastContainer" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+
+
+  <!-- Minimalist Lab Topbar -->
+  <header class="bg-[#0d1321]/90 backdrop-blur border-b border-slate-800 sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div id="statusDot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"></div>
+        <div class="flex items-baseline gap-2.5">
+          <span class="font-mono text-xs font-semibold tracking-wider text-sky-400 uppercase">LAB-CV // UTM</span>
+          <span class="text-slate-600">/</span>
+          <h1 class="text-sm font-semibold text-slate-100">Deteksi Kerapian Alas Kaki Pintu Lab</h1>
+        </div>
+      </div>
+
+      <!-- Folder Dataset Telemetry & Reload Action -->
+      <div class="flex items-center gap-2.5 font-mono text-xs">
+        <div class="px-2.5 py-1 rounded bg-slate-900 border border-slate-800 text-slate-400 flex items-center gap-2">
+          <span>SOURCE: <code class="text-slate-200">CSV + ./dataset/</code></span>
+          <span class="text-slate-700">|</span>
+          <span class="text-emerald-400">Rapi: <strong id="headerCountRapi">—</strong></span>
+          <span class="text-slate-700">·</span>
+          <span class="text-rose-400">Berantakan: <strong id="headerCountBerantakan">—</strong></span>
+        </div>
+        <button id="btnReloadFolder" type="button" class="px-3 py-1 rounded bg-slate-800 hover:bg-slate-700 text-sky-400 border border-slate-700 transition flex items-center gap-1.5" title="Latih ulang dari CSV; ekstraksi folder dijalankan terpisah">
+          <span>↻</span>
+          <span>Muat Ulang CSV</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Single-View Lab Console -->
+  <main class="max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 flex-1">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+      <!-- Left Column: Viewport, Dynamic Folder Samples, & Bottom Test Upload -->
+      <div class="lg:col-span-5 bg-[#0f172a] border border-slate-800 rounded-xl overflow-hidden flex flex-col">
+        <!-- Panel Header -->
+        <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between bg-slate-900/50">
+          <span class="font-mono text-xs font-medium text-slate-300 uppercase tracking-wider">CAM_VIEWPORT // INPUT</span>
+          <span id="imageResolutionBadge" class="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">—</span>
+        </div>
+
+        <div class="p-4 space-y-4">
+          <!-- Dynamic Samples Read from ./dataset/Rapi & ./dataset/Berantakan -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs text-slate-400 font-mono">FOLDER_SAMPLES (<strong id="sampleTotalCount" class="text-slate-200">—</strong>):</span>
+              <div class="flex items-center gap-1 bg-slate-900 border border-slate-800 p-0.5 rounded-md text-[11px] font-mono">
+                <button id="filterSampleAll" type="button" class="px-2 py-0.5 rounded bg-slate-800 text-sky-400 font-medium transition">ALL</button>
+                <button id="filterSampleRapi" type="button" class="px-2 py-0.5 rounded text-slate-400 hover:text-slate-200 transition">RAPI</button>
+                <button id="filterSampleTidakRapi" type="button" class="px-2 py-0.5 rounded text-slate-400 hover:text-slate-200 transition">BERANTAKAN</button>
+              </div>
+            </div>
+            <div id="dynamicSampleGrid" class="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto pr-1"></div>
+          </div>
+
+          <!-- Optical Image Monitor -->
+          <div class="space-y-1.5">
+            <div class="flex items-center justify-between text-[11px] font-mono text-slate-400">
+              <span>ACTIVE_FRAME:</span>
+              <span id="activeSampleNameBadge" class="text-sky-400 truncate max-w-[240px]">Belum ada citra</span>
+            </div>
+            <div class="relative rounded-lg overflow-hidden bg-black border border-slate-800 flex items-center justify-center h-80">
+              <img id="previewImage" alt="Pratinjau Citra Uji" class="max-h-80 w-auto max-w-full object-contain" />
+              <canvas id="hiddenCanvas" class="hidden"></canvas>
+            </div>
+          </div>
+
+          <!-- Bottom Section: Upload Foto untuk Menguji -->
+          <div class="pt-3 border-t border-slate-800 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-xs font-semibold text-slate-200 font-mono uppercase">UJI CITRA BARU</h3>
+                <p class="text-[11px] text-slate-400">Unggah foto sepatu untuk diuji terhadap folder dataset</p>
+              </div>
+              <button id="btnUploadTestBottom" type="button" class="px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-sky-500 hover:bg-sky-400 text-slate-950 transition">
+                + Pilih Foto Uji
+              </button>
+            </div>
+
+            <div id="dropZone" class="border border-dashed border-slate-700 bg-slate-900/60 rounded-lg p-3.5 text-center transition cursor-pointer hover:border-sky-500/60 hover:bg-slate-900">
+              <input id="fileInput" type="file" accept="image/*" class="hidden" />
+              <p class="text-xs text-slate-300">Klik atau tarik file foto uji ke area ini</p>
+              <p class="text-[11px] text-slate-500 font-mono mt-0.5">JPG / PNG / WEBP</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column: Telemetry Output, 6 RGB Features, Chart & Nearest Neighbors -->
+      <div class="lg:col-span-7 space-y-5">
+
+        <!-- Status Classification Card -->
+        <div id="predictionBanner" class="bg-[#0f172a] rounded-xl border border-slate-700 p-5 transition">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div class="flex items-center gap-3.5">
+              <div id="predictionIconBox" class="w-11 h-11 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 flex items-center justify-center font-mono font-bold text-lg">
+                !
+              </div>
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="font-mono text-[11px] uppercase tracking-wider text-slate-400">STATUS DETEKSI</span>
+                  <span id="methodBadge" class="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">KNN</span>
+                </div>
+                <h2 id="predictionLabel" class="text-xl sm:text-2xl font-bold text-slate-200 tracking-tight mt-0.5">BELUM DIUJI</h2>
+                <p id="predictionReason" class="text-xs text-slate-400 font-mono mt-0.5">Pilih sampel atau unggah foto.</p>
+              </div>
+            </div>
+
+            <div class="flex flex-col sm:items-end gap-2">
+              <div class="flex items-center gap-2">
+                <span class="text-xs text-slate-400 font-mono">MESIN ML:</span>
+                <span class="text-xs font-mono text-sky-400">K-Nearest Neighbors</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 font-mono text-xs">
+                <label for="kMode" class="text-slate-400">MODE K:</label>
+                <select id="kMode" class="bg-slate-900 border border-slate-700 rounded px-2 py-1"><option value="auto">Otomatis</option><option value="manual">Manual</option></select>
+                <label for="kInput" class="text-slate-400">K:</label>
+                <input id="kInput" type="number" min="1" step="1" value="1" disabled class="w-20 bg-slate-900 border border-slate-700 rounded px-2 py-1 disabled:opacity-50" />
+                <button id="applyK" type="button" disabled class="bg-sky-500 text-slate-950 rounded px-3 py-1 font-semibold disabled:opacity-50">Terapkan</button>
+              </div>
+              <p id="kHint" class="text-[11px] text-slate-400">K ganjil disarankan untuk mengurangi voting seri.</p>
+              <div class="text-right font-mono text-xs">
+                <span class="text-slate-500">AKURASI CV:</span>
+                <span id="confidenceValue" class="font-semibold text-emerald-400 ml-1">—</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 6 Core RGB Features Readout -->
+        <div class="bg-[#0f172a] rounded-xl border border-slate-800 p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="font-mono text-xs font-semibold text-slate-200 uppercase tracking-wider">EKSTRAKSI 11 FITUR // RGB + GLCM</h3>
+              <p class="text-xs text-slate-400">3 Rata-rata (Mean R, G, B) &amp; 3 Standar Deviasi (Std Dev R, G, B) + 5 fitur tekstur GLCM</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="btnToggleScale" type="button" class="px-2.5 py-1 rounded text-xs font-mono bg-slate-900 text-slate-300 border border-slate-700 hover:border-slate-600 transition">
+                Skala: <span id="scaleLabel">0–255</span>
+              </button>
+              <button id="btnCopyArray" type="button" class="px-2.5 py-1 rounded text-xs font-mono bg-sky-500/10 text-sky-400 border border-sky-500/30 hover:bg-sky-500/20 transition">
+                Salin 11 Fitur
+              </button>
+            </div>
+          </div>
+
+          <!-- 6 Monospace Readout Cells -->
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+              <div class="flex items-center justify-between text-xs text-slate-400 font-mono">
+                <span>MEAN_R (μR)</span>
+                <span class="w-2 h-2 rounded-full bg-red-500"></span>
+              </div>
+              <div id="valMeanR" class="font-mono text-lg font-semibold text-slate-100 mt-1">—</div>
+              <div id="subMeanR" class="font-mono text-[11px] text-slate-500">—</div>
+            </div>
+
+            <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+              <div class="flex items-center justify-between text-xs text-slate-400 font-mono">
+                <span>MEAN_G (μG)</span>
+                <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+              </div>
+              <div id="valMeanG" class="font-mono text-lg font-semibold text-slate-100 mt-1">—</div>
+              <div id="subMeanG" class="font-mono text-[11px] text-slate-500">—</div>
+            </div>
+
+            <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+              <div class="flex items-center justify-between text-xs text-slate-400 font-mono">
+                <span>MEAN_B (μB)</span>
+                <span class="w-2 h-2 rounded-full bg-blue-500"></span>
+              </div>
+              <div id="valMeanB" class="font-mono text-lg font-semibold text-slate-100 mt-1">—</div>
+              <div id="subMeanB" class="font-mono text-[11px] text-slate-500">—</div>
+            </div>
+
+            <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+              <div class="flex items-center justify-between text-xs text-slate-400 font-mono">
+                <span>STD_R (σR)</span>
+                <span class="text-[10px] text-red-400">σR</span>
+              </div>
+              <div id="valStdR" class="font-mono text-lg font-semibold text-slate-100 mt-1">—</div>
+              <div id="subStdR" class="font-mono text-[11px] text-slate-500">—</div>
+            </div>
+
+            <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+              <div class="flex items-center justify-between text-xs text-slate-400 font-mono">
+                <span>STD_G (σG)</span>
+                <span class="text-[10px] text-emerald-400">σG</span>
+              </div>
+              <div id="valStdG" class="font-mono text-lg font-semibold text-slate-100 mt-1">—</div>
+              <div id="subStdG" class="font-mono text-[11px] text-slate-500">—</div>
+            </div>
+
+            <div class="p-3 rounded-lg bg-slate-900/90 border border-slate-800">
+              <div class="flex items-center justify-between text-xs text-slate-400 font-mono">
+                <span>STD_B (σB)</span>
+                <span class="text-[10px] text-blue-400">σB</span>
+              </div>
+              <div id="valStdB" class="font-mono text-lg font-semibold text-slate-100 mt-1">—</div>
+              <div id="subStdB" class="font-mono text-[11px] text-slate-500">—</div>
+            </div>
+          </div>
+
+          <!-- Raw Array Bar -->
+          <div class="bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 font-mono text-xs text-slate-300 overflow-x-auto">
+            <span class="text-sky-400">X[11]</span> = <span id="vectorText">—</span>
+          </div>
+
+          <!-- Compact Secondary Telemetry (Skewness & GLCM) -->
+          <div class="pt-2 border-t border-slate-800/80 grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono">
+            <div class="px-2.5 py-1.5 rounded bg-slate-900/50 border border-slate-800/80">
+              <div class="text-[10px] text-slate-500">STANDARDISASI</div>
+              <div id="valSkewRGB" class="text-slate-300 mt-0.5">Z-score (backend)</div>
+            </div>
+            <div class="px-2.5 py-1.5 rounded bg-slate-900/50 border border-slate-800/80">
+              <div class="text-[10px] text-slate-500">GLCM CONTRAST | ENT</div>
+              <div id="valGlcmContrastEntropy" class="text-slate-300 mt-0.5">—</div>
+            </div>
+            <div class="px-2.5 py-1.5 rounded bg-slate-900/50 border border-slate-800/80">
+              <div class="text-[10px] text-slate-500">GLCM ENERGY | HOM</div>
+              <div id="valGlcmEnergyHomo" class="text-slate-300 mt-0.5">—</div>
+            </div>
+            <div class="px-2.5 py-1.5 rounded bg-slate-900/50 border border-slate-800/80">
+              <div class="text-[10px] text-slate-500">GLCM CORRELATION</div>
+              <div id="valGlcmCorr" class="text-sky-400 mt-0.5">—</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Chart & Nearest Neighbors Table -->
+        <div class="bg-[#0f172a] rounded-xl border border-slate-800 p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="font-mono text-xs font-semibold text-slate-200 uppercase tracking-wider">KOMPARASI RGB &amp; TETANGGA KNN (11 FITUR)</h3>
+            <span class="text-xs text-slate-500 font-mono">K TETANGGA · 11 FITUR Z-SCORE</span>
+          </div>
+
+          <div class="relative h-52 w-full">
+            <canvas id="featureChart"></canvas>
+          </div>
+
+          <div class="overflow-x-auto pt-2 border-t border-slate-800">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="border-b border-slate-800 text-slate-400 font-mono text-[11px]">
+                  <th class="py-2 px-2.5">RANK</th>
+                  <th class="py-2 px-2.5">PATH FILE</th>
+                  <th class="py-2 px-2.5">KELAS</th>
+                  <th class="py-2 px-2.5">MEAN (R, G, B)</th>
+                  <th class="py-2 px-2.5">STD (R, G, B)</th>
+                  <th class="py-2 px-2.5 text-right">JARAK (d)</th>
+                </tr>
+              </thead>
+              <tbody id="distanceTableBody" class="divide-y divide-slate-800/60"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <section class="bg-[#0f172a] border border-slate-800 rounded-xl p-5 space-y-3">
+          <h3 id="evalTitle" class="font-mono text-xs font-semibold uppercase text-slate-200">EVALUASI KNN</h3>
+          <div id="metrics" class="grid grid-cols-2 sm:grid-cols-4 gap-2"></div>
+          <div id="evalInfo" class="text-xs text-slate-400"></div>
+          <div id="matrix" class="text-xs overflow-x-auto"></div>
+          <p class="text-xs text-slate-500">Mode otomatis memakai nested CV; mode manual memakai 5-fold CV dengan K tetap. Metrik bukan akurasi foto aktif. Memilih K terbaik berdasarkan hasil manual bersifat eksploratif. Sampel galeri adalah data latih model aplikasi.</p>
+        </section>
+        <section class="bg-[#0f172a] border border-slate-800 rounded-xl p-5 space-y-3">
+          <h3 class="font-mono text-xs font-semibold uppercase text-slate-200">DETAIL JARAK EUCLIDEAN // TETANGGA PERTAMA</h3>
+          <div id="distanceDetail" class="text-xs text-slate-400 overflow-x-auto">Belum ada prediksi.</div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+<script>
+const $=id=>document.getElementById(id);
+const cols=['Mean_R','Mean_G','Mean_B','Std_R','Std_G','Std_B','GLCM_Contrast','GLCM_Energy','GLCM_Correlation','GLCM_Entropy','GLCM_Homogeneity'];
+const rgbIds=['MeanR','MeanG','MeanB','StdR','StdG','StdB'];
+let rows=[], report=null, result=null, filter='all', active=null, scale=false, chart=null, requestId=0, busy=false, previewURL=null, lastFile=null;
+function toast(msg){const node=document.createElement('div');node.className='bg-slate-900 border border-slate-700 rounded-lg p-3 text-xs';node.textContent=msg;$('toastContainer').append(node);setTimeout(()=>node.remove(),4000);}
+async function api(url,opts){const res=await fetch(url,opts);const data=await res.json();if(!res.ok)throw new Error(typeof data.detail==='string'?data.detail:'Permintaan gagal');return data;}
+function imagePath(row){return '/'+row.Folder_Path.split('/').map(encodeURIComponent).join('/');}
+function cell(tr,value){const td=document.createElement('td');td.className='px-2.5 py-2 font-mono';td.textContent=value;tr.append(td);}
+function drawGallery(){const grid=$('dynamicSampleGrid');grid.replaceChildren();$('sampleTotalCount').textContent=rows.length;$('headerCountRapi').textContent=rows.filter(r=>r.Label_Kelas==='Rapi').length;$('headerCountBerantakan').textContent=rows.filter(r=>r.Label_Kelas==='Berantakan').length;for(const r of rows.filter(r=>filter==='all'||r.Label_Kelas===filter)){const btn=document.createElement('button');btn.type='button';btn.disabled=busy;btn.className='flex items-center gap-2 p-2 rounded border text-left '+(r.No===active?'border-sky-500':'border-slate-800');const img=document.createElement('img');img.src=imagePath(r);img.loading='lazy';img.className='w-9 h-9 rounded object-cover';img.alt='';const label=document.createElement('span');label.className='min-w-0 truncate text-xs';label.textContent=r.Nama_Sampel+' · '+r.Label_Kelas;btn.append(img,label);btn.onclick=()=>sample(r);grid.append(btn);}}
+function evaluation(){if(!report)return;$('evalTitle').textContent='EVALUASI KNN // '+report.protocol;$('kMode').value=report.mode;$('kInput').value=report.k;$('kInput').max=report.max_k;$('kHint').textContent='Rentang K: 1–'+report.max_k+'. K ganjil disarankan.';$('methodBadge').textContent='KNN (K='+report.k+')';$('confidenceValue').textContent=report.metrics.accuracy.mean.toFixed(2)+'%';$('metrics').replaceChildren();for(const [key,title] of Object.entries({accuracy:'Accuracy',precision:'Macro precision',recall:'Macro recall',f1:'Macro F1'})){const n=document.createElement('div');n.className='p-3 border border-slate-800 rounded-lg font-mono text-xs';n.textContent=title+' · '+report.metrics[key].mean.toFixed(2)+'% ± '+report.metrics[key].sd.toFixed(2);$('metrics').append(n);}$('evalInfo').textContent=`${report.total_used} sampel unik dari ${report.total_csv} baris; K fold: ${report.fold_k.join(', ')}; baseline mayoritas: ${report.majority_baseline}%`;const t=document.createElement('table');t.className='w-full border-collapse';let tr=t.insertRow();['Aktual / Prediksi',...report.labels].forEach(v=>cell(tr,v));report.confusion_matrix.forEach((r,i)=>{let tr=t.insertRow();[report.labels[i],...r].forEach(v=>cell(tr,v));});$('matrix').replaceChildren(t);}
+function clearResult(message='Pilih sampel atau unggah foto.'){result=null;$('predictionLabel').textContent='BELUM DIUJI';$('predictionLabel').style.color='';$('predictionReason').textContent=message;$('predictionBanner').style.borderColor='#334155';$('predictionIconBox').textContent='—';$('distanceTableBody').replaceChildren();$('distanceDetail').textContent='Belum ada prediksi.';for(const id of rgbIds){$('val'+id).textContent='—';$('sub'+id).textContent='—';}for(const id of ['vectorText','valGlcmContrastEntropy','valGlcmEnergyHomo','valGlcmCorr'])$(id).textContent='—';if(chart){chart.destroy();chart=null;}}
+function preview(src,name){if(previewURL){URL.revokeObjectURL(previewURL);previewURL=null;}$('activeSampleNameBadge').textContent=name;$('imageResolutionBadge').textContent='—';$('previewImage').src=src;}
+function render(){if(!result)return;const f=result.features;const good=result.prediction==='Rapi';$('predictionLabel').textContent=result.prediction.toUpperCase();$('predictionLabel').style.color=good?'#34d399':'#fb7185';$('predictionBanner').style.borderColor=good?'#34d399':'#fb7185';$('predictionIconBox').textContent=good?'✓':'!';$('predictionReason').textContent=`${result.vote_count}/${result.k} suara · d_min=${result.nearest_distance.toFixed(6)}`+(result.training_sample?' · DEMO DATA LATIH (aktual: '+result.actual_label+')':' · citra unggahan');cols.slice(0,6).forEach((c,i)=>{const v=f[c];$('val'+rgbIds[i]).textContent=(scale?v/255:v).toFixed(4);$('sub'+rgbIds[i]).textContent='z: '+result.z_features[c].toFixed(4);});$('scaleLabel').textContent=scale?'0–1':'0–255';$('vectorText').textContent='['+cols.map(c=>f[c].toFixed(4)).join(', ')+']';$('valGlcmContrastEntropy').textContent=f.GLCM_Contrast.toFixed(4)+' | '+f.GLCM_Entropy.toFixed(4);$('valGlcmEnergyHomo').textContent=f.GLCM_Energy.toFixed(4)+' | '+f.GLCM_Homogeneity.toFixed(4);$('valGlcmCorr').textContent=f.GLCM_Correlation.toFixed(4);const body=$('distanceTableBody');body.replaceChildren();result.neighbors.forEach((n,i)=>{const tr=document.createElement('tr');['#'+(i+1),n.path,n.label,cols.slice(0,3).map(c=>n.features[c].toFixed(2)).join(', '),cols.slice(3,6).map(c=>n.features[c].toFixed(2)).join(', '),n.distance.toFixed(6)].forEach(v=>cell(tr,v));body.append(tr);});const n=result.neighbors[0];const t=document.createElement('table');t.className='w-full';let tr=t.insertRow();['Fitur','z uji','z tetangga','(selisih)²'].forEach(v=>cell(tr,v));let sum=0;for(const c of cols){const a=result.z_features[c],b=n.z_features[c],sq=(a-b)**2;sum+=sq;tr=t.insertRow();[c,a.toFixed(5),b.toFixed(5),sq.toFixed(6)].forEach(v=>cell(tr,v));}const note=document.createElement('p');note.textContent=`d = √${sum.toFixed(6)} = ${Math.sqrt(sum).toFixed(6)}`;$('distanceDetail').replaceChildren(t,note);drawChart();}
+function drawChart(){if(typeof Chart==='undefined')return;const c=cols.slice(0,6);const avg=label=>{const r=rows.filter(x=>x.Label_Kelas===label);return c.map(k=>r.reduce((s,x)=>s+Number(x[k]),0)/r.length);};if(chart)chart.destroy();chart=new Chart($('featureChart'),{type:'bar',data:{labels:c,datasets:[{label:'Citra aktif',data:c.map(k=>result.features[k]),backgroundColor:'#38bdf8'},{label:'Rata-rata Rapi',data:avg('Rapi'),backgroundColor:'#34d399'},{label:'Rata-rata Berantakan',data:avg('Berantakan'),backgroundColor:'#fb7185'}]},options:{responsive:true,maintainAspectRatio:false,scales:{y:{beginAtZero:true}},plugins:{legend:{labels:{color:'#94a3b8'}}}}});}
+async function sample(r){if(busy)return;const id=++requestId;active=r.No;lastFile=null;clearResult('Memproses sampel data latih…');preview(imagePath(r),r.Nama_Sampel);drawGallery();try{const d=await api('/api/sample/'+encodeURIComponent(r.No));if(id===requestId){result=d;render();}}catch(e){if(id===requestId){clearResult(e.message);toast(e.message);}}}
+async function upload(file){if(!file||busy)return;const id=++requestId;active=null;lastFile=file;clearResult('Memproses citra…');const url=URL.createObjectURL(file);preview(url,file.name);previewURL=url;drawGallery();const fd=new FormData();fd.append('file',file);try{const d=await api('/api/predict',{method:'POST',body:fd});if(id===requestId){result=d;render();}}catch(e){if(id===requestId){clearResult(e.message);toast(e.message);}}}
+function controls(){ $('kMode').disabled=busy||!report; $('kInput').disabled=busy||!report||$('kMode').value==='auto'; $('applyK').disabled=busy||!report; $('btnReloadFolder').disabled=busy; }
+async function sync(retrain=false,k=null){if(busy)return;const prevId=active,prevFile=lastFile;busy=true;++requestId;clearResult('Memuat model…');controls();drawGallery();let ok=false;try{const d=await api(retrain?'/api/retrain'+(k===null?'':'?k='+encodeURIComponent(k)):'/api/dataset',{method:retrain?'POST':'GET'});rows=d.data;report=d.evaluation;evaluation();$('statusDot').style.background='#34d399';clearResult();toast('Model KNN siap: K='+report.k);ok=true;}catch(e){if(report)evaluation();$('statusDot').style.background='#fb7185';clearResult(e.message);toast(e.message);}finally{busy=false;controls();drawGallery();}if(ok){const row=rows.find(r=>r.No===prevId);if(prevFile)await upload(prevFile);else if(row)await sample(row);else if(prevId!==null){active=null;preview('','Belum ada citra');drawGallery();}}}
+function applyK(){if(busy||!report)return;if($('kMode').value==='auto'){sync(true,null);return;}const k=$('kInput').valueAsNumber;if(!Number.isInteger(k)||k<1||k>report.max_k){toast('Masukkan bilangan bulat 1–'+report.max_k);return;}sync(true,k);}
+window.addEventListener('DOMContentLoaded',()=>{clearResult();$('previewImage').addEventListener('load',()=>{$('imageResolutionBadge').textContent=$('previewImage').naturalWidth+' × '+$('previewImage').naturalHeight+' px';});$('btnReloadFolder').onclick=()=>sync(true,report?.mode==='manual'?report.k:null);$('kMode').onchange=controls;$('applyK').onclick=applyK;$('kInput').onkeydown=e=>{if(e.key==='Enter')applyK();};$('btnUploadTestBottom').onclick=()=>$('fileInput').click();$('dropZone').onclick=()=>$('fileInput').click();$('fileInput').onclick=e=>e.stopPropagation();$('fileInput').onchange=e=>{upload(e.target.files[0]);e.target.value='';};$('dropZone').ondragover=e=>{e.preventDefault();$('dropZone').classList.add('drop-active');};$('dropZone').ondragleave=()=>$('dropZone').classList.remove('drop-active');$('dropZone').ondrop=e=>{e.preventDefault();$('dropZone').classList.remove('drop-active');upload(e.dataTransfer.files[0]);};for(const [id,f] of [['filterSampleAll','all'],['filterSampleRapi','Rapi'],['filterSampleTidakRapi','Berantakan']])$(id).onclick=()=>{filter=f;drawGallery();};$('btnToggleScale').onclick=()=>{scale=!scale;render();};$('btnCopyArray').onclick=async()=>{if(!result)return;try{await navigator.clipboard.writeText($('vectorText').textContent);toast('Vektor 11 fitur disalin.');}catch(e){toast('Clipboard tidak tersedia.');}};sync();});
+</script>
+</body></html>
