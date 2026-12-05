@@ -1,0 +1,13 @@
+.venv/
+venv/
+vnv/
+env/
+__pycache__/
+*.pyc
+*.pyo
+.env
+.env.*
+.vscode/
+.ipynb_checkpoints/
+*.zip
+*.log

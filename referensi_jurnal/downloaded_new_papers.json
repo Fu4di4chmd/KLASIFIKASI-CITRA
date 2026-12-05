@@ -1,0 +1,72 @@
+[
+  {
+    "title": "KLASIFIKASI BUNGA MAWAR MENGGUNAKAN KNN DAN EKSTRAKSI FITUR GLCM DAN HSV",
+    "doi": "https://doi.org/10.36080/skanika.v5i2.2951",
+    "year": 2022,
+    "authors": [
+      "Wellia Shinta Sari",
+      "Christy Atika Sari"
+    ],
+    "source": "SKANIKA Sistem Komputer dan Teknik Informatika",
+    "pdf_url": "https://jom.fti.budiluhur.ac.id/index.php/SKANIKA/article/download/2951/1228",
+    "filename": "REF_2022_KLASIFIKASI BUNGA MAWAR MENGGUNAKAN KNN .pdf",
+    "size": 2033710
+  },
+  {
+    "title": "Optimasi Klasifikasi Batik Betawi Menggunakan Data Augmentasi Dengan Metode KNN Dan GLCM",
+    "doi": "https://doi.org/10.31102/jatim.v3i2.1577",
+    "year": 2022,
+    "authors": [
+      "Ali Akbar",
+      "Dadang Iskandar Mulyana"
+    ],
+    "source": "Jurnal Aplikasi Teknologi Informasi dan Manajemen (JATIM)",
+    "pdf_url": "https://journal.uim.ac.id/index.php/jatim/article/download/1577/958",
+    "filename": "REF_2022_Optimasi Klasifikasi Batik Betawi Menggu.pdf",
+    "size": 912687
+  },
+  {
+    "title": "Implementasi Metode KNN Untuk Klasifikasi Penyakit Daun Teh Berdasarkan Fitur Tekstur GLCM",
+    "doi": "https://doi.org/10.33050/cices.v12i1.3855",
+    "year": 2026,
+    "authors": [
+      "Rifqi Alvian Ardhiansyah",
+      "Fetty Tri Anggraeny",
+      "Hendra Maulana"
+    ],
+    "source": "CICES",
+    "pdf_url": "https://ejournal.raharja.ac.id/cices/article/download/3855/2314",
+    "filename": "REF_2026_Implementasi Metode KNN Untuk Klasifikas.pdf",
+    "size": 641286
+  },
+  {
+    "title": "Metode K-Nearest Neighbor dan Ekstraksi Fitur GLCM untuk Mengklasifikasikan Biji Kopi Robusta dan Arabika Lokal",
+    "doi": "https://doi.org/10.51903/semnastekmu.v2i1.189",
+    "year": 2023,
+    "authors": [
+      "Cahaya Jatmoko",
+      "Daurat Sinaga"
+    ],
+    "source": "Seminar Nasional Teknologi dan Multidisiplin Ilmu (SEMNASTEKMU)",
+    "pdf_url": "https://prosiding.stekom.ac.id/index.php/SEMNASTEKMU/article/download/189/187",
+    "filename": "REF_2023_Metode K-Nearest Neighbor dan Ekstraksi .pdf",
+    "size": 618400
+  },
+  {
+    "title": "Klasifikasi Jenis Lamun Menggunakan Ekstraksi Fitur GLCM dan Algoritma K-Nearest Neighbor (KNN)",
+    "doi": "https://doi.org/10.31629/sustainable.v13i2.7343",
+    "year": 2024,
+    "authors": [
+      "M. Mudaffarsyah",
+      "Muhammad Azza Al Kausar",
+      "Obi Luter Sihombing",
+      "Halta Putra Ash Sidiq",
+      "Kirana Putri Fercia",
+      "Nurul Hayaty"
+    ],
+    "source": "Jurnal Sustainable Jurnal Hasil Penelitian dan Industri Terapan",
+    "pdf_url": "https://ojs.umrah.ac.id/index.php/sustainable/article/view/7343/2836",
+    "filename": "REF_2024_Klasifikasi Jenis Lamun Menggunakan Ekst.pdf",
+    "size": 675600
+  }
+]
