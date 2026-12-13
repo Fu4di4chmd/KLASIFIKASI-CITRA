@@ -1,13 +1,22 @@
+# Virtual Environment
 .venv/
 venv/
-vnv/
 env/
+ENV/
+
+# Environment Variables
+.env
+.env.*
+
+# Python Cache
 __pycache__/
 *.pyc
 *.pyo
-.env
-.env.*
+
+# Editor
 .vscode/
-.ipynb_checkpoints/
-*.zip
+.idea/
+
+# Temporary Files
+*.tmp
 *.log

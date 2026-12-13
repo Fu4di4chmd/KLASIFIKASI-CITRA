@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="id" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LAB-CV UTM | Real-Time KNN Monitoring</title>
+<style>
+:root{--bg:#091321;--card:#101e30;--fg:#e7eff8;--mut:#a0b1c5;--bd:#26394e;--acc:#55d6ce;--ok:#148866;--bad:#ae4758;--code:#16283c;--side:#0b1727;--shadow:0 10px 30px #0002;color-scheme:dark}
+:root[data-theme=light]{--bg:#eff4f8;--card:#fff;--fg:#16263b;--mut:#51647a;--bd:#d4dfe8;--acc:#007e79;--ok:#148866;--bad:#ae4758;--code:#eaf1f6;--side:#f8fafc;--shadow:0 10px 30px #2645690c;color-scheme:light}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+button,input,select{font:inherit;border:1px solid var(--bd);border-radius:8px;padding:8px 12px;background:var(--code);color:var(--fg)}
+button{cursor:pointer}button:hover{border-color:var(--acc)}button.primary{background:var(--acc);color:var(--bg);font-weight:750;border-color:transparent}
+button.danger{background:var(--bad);color:#fff;border-color:transparent}button:disabled{opacity:.5;cursor:default}
+.wrap{max-width:1400px;margin:auto;padding:20px}
+.topbar{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:20px}
+.brand{display:flex;gap:11px;align-items:center}.logo{width:40px;height:40px;border:1px solid var(--acc);display:grid;place-items:center;border-radius:11px;color:var(--acc);font-weight:900}
+section{background:var(--card);border:1px solid var(--bd);border-radius:15px;padding:20px;margin-bottom:18px;box-shadow:var(--shadow)}
+h2{margin:0 0 14px;font-size:19px;padding-bottom:10px;border-bottom:1px solid var(--bd)}
+.kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:16px}
+.kpi div{background:var(--code);border:1px solid var(--bd);border-radius:11px;padding:13px}
+.kpi b{display:block;font-size:21px;color:var(--acc);font-variant-numeric:tabular-nums}.kpi span{font-size:12px;color:var(--mut)}
+.grid2{display:grid;grid-template-columns:1.1fr .9fr;gap:16px}
+.panel{background:var(--bg);border:1px solid var(--bd);border-radius:12px;padding:15px}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin:10px 0}
+.field{display:grid;gap:4px;min-width:110px;flex:1}.field label{font-size:11px;font-weight:700;color:var(--mut)}
+.preview-box{border:1px dashed var(--bd);border-radius:10px;min-height:220px;display:grid;place-items:center;overflow:hidden;background:var(--code)}
+.preview-box img{max-width:100%;max-height:280px;object-fit:contain}
+.result-label{font-size:32px;font-weight:850;color:var(--acc);margin:6px 0}
+.vote{height:12px;display:flex;overflow:hidden;background:var(--code);border-radius:9px;margin:10px 0}
+.vote span:first-child{background:#23b995}.vote span:last-child{background:#d86d76}
+.tw{overflow:auto;border:1px solid var(--bd);border-radius:9px;max-height:300px}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{padding:8px 10px;border-bottom:1px solid var(--bd);text-align:left}
+th{background:var(--code);color:var(--mut);position:sticky;top:0}
+.small{font-size:12px;color:var(--mut)}
+@media(max-width:900px){.grid2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div class="brand">
+      <div class="logo">CV</div>
+      <div><b>LAB-CV // UTM · Real-Time Monitoring</b><br><span class="small">Event-Driven Motion Detection + KNN (24 Fitur)</span></div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button id="btnStart" class="primary">Mulai Monitoring</button>
+      <button id="btnStop" class="danger" disabled>Berhenti</button>
+      <button id="btnManual" disabled>Ambil Foto Manual</button>
+      <button id="btnTheme">Mode Terang</button>
+    </div>
+  </div>
+
+  <section>
+    <h2>Status Sistem Real-Time (FSM) &amp; Akurasi Mesin KNN</h2>
+    <div class="kpi">
+      <div><b id="stState">IDLE</b><span>State FSM</span></div>
+      <div><b id="stCam">Terputus</b><span id="stCamSrc">Koneksi Kamera (0)</span></div>
+      <div><b id="stMotion">Tidak</b><span>Deteksi Gerakan</span></div>
+      <div><b id="stAccuracy">- %</b><span id="stAccuracyLabel">Akurasi Mesin (K = 1)</span></div>
+      <div><b id="stCountdown">0.0 s</b><span>Countdown Stabil</span></div>
+      <div><b id="stCount">0</b><span>Jumlah Pengambilan</span></div>
+    </div>
+    <p id="stError" class="small" style="color:#f08b8b;margin:0"></p>
+  </section>
+
+  <div class="grid2">
+    <section>
+      <h2>Preview Kamera &amp; Hasil Klasifikasi Terakhir</h2>
+      <div class="toolbar">
+        <label style="display:flex;align-items:center;gap:6px;font-size:13px">
+          <input type="checkbox" id="chkPreview"> Aktifkan Preview Kamera
+        </label>
+      </div>
+      <div class="grid2" style="gap:12px">
+        <div class="panel">
+          <div class="small" style="margin-bottom:6px">Live Preview (ROI Manusia = Cyan, ROI Sepatu = Hijau)</div>
+          <div class="preview-box"><img id="liveImg" alt="Preview Kamera" hidden><span id="liveHint" class="small">Preview nonaktif</span></div>
+        </div>
+        <div class="panel">
+          <div class="small" style="margin-bottom:6px">Foto Terakhir Diklasifikasi (ROI Sepatu)</div>
+          <div class="preview-box"><img id="lastImg" alt="Foto Terakhir" hidden><span id="lastHint" class="small">Belum ada foto</span></div>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:12px">
+        <div id="resLabel" class="result-label">Belum diuji</div>
+        <div id="resMeta" class="small">Waktu: - · Durasi: - ms · K = -</div>
+        <div class="vote"><span id="vR" style="width:0%"></span><span id="vB" style="width:0%"></span></div>
+        <div id="resVotes" class="small">Voting tetangga KNN (bukan probabilitas terkalibrasi): -</div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Pengaturan Sistem</h2>
+      <div class="toolbar">
+        <div class="field" style="flex:1.4">
+          <label>Pilih Kamera Terdeteksi</label>
+          <select id="cfgCamSelect"><option value="0">Kamera 0</option></select>
+        </div>
+        <button id="btnScanCam" type="button">Scan Kamera</button>
+      </div>
+      <div class="toolbar">
+        <div class="field" style="flex:1.4">
+          <label>Sumber Kamera (Index 0, 1, ... atau URL RTSP/HTTP)</label>
+          <input id="cfgCamSource" value="0" placeholder="0 atau rtsp://...">
+        </div>
+        <button id="btnSwitchCam" type="button" class="primary">Ubah Kamera</button>
+      </div>
+      <div class="toolbar">
+        <div class="field"><label>Nilai K</label><input id="cfgK" type="number" min="1" max="116" value="1"></div>
+        <div class="field"><label>Sensitivitas Gerak (0.05–1.0)</label><input id="cfgSens" type="number" min="0.05" max="1" step="0.05" value="0.5"></div>
+      </div>
+      <div class="toolbar">
+        <div class="field"><label>Countdown (detik)</label><input id="cfgCountdown" type="number" min="1" max="15" step="0.5" value="3"></div>
+        <div class="field"><label>Cooldown (detik)</label><input id="cfgCooldown" type="number" min="1" max="30" step="1" value="5"></div>
+      </div>
+      <div class="toolbar">
+        <div class="field"><label>ROI Manusia (x1,y1,x2,y2)</label><input id="cfgRoiHuman" value="0.10, 0.05, 0.90, 0.95"></div>
+        <div class="field"><label>ROI Sepatu (x1,y1,x2,y2)</label><input id="cfgRoiShoes" value="0.15, 0.50, 0.85, 0.98"></div>
+      </div>
+      <button id="btnSaveCfg" class="primary" style="margin-top:8px">Simpan Pengaturan</button>
+      <div id="cfgStatus" class="small" style="margin-top:6px"></div>
+
+      <h2 style="margin-top:20px">Uji Unggah Foto Manual (Fitur Web Asli)</h2>
+      <div class="toolbar">
+        <input type="file" id="uploadInput" accept="image/jpeg,image/png,image/webp" style="flex:1">
+        <button id="btnUpload" class="primary">Prediksi Foto</button>
+      </div>
+      <div id="uploadStatus" class="small"></div>
+    </section>
+  </div>
+
+  <section>
+    <h2>Riwayat Klasifikasi</h2>
+    <div class="panel" style="margin-bottom:12px">
+      <div class="small" style="font-weight:700;margin-bottom:6px">Hapus Otomatis Riwayat (Admin)</div>
+      <div class="toolbar" style="margin:0">
+        <div class="field">
+          <label>Jadwal Hapus Otomatis</label>
+          <select id="retPreset">
+            <option value="10">Otomatis setelah 10 Jam</option>
+            <option value="24" selected>Otomatis setelah 1 Hari (24 Jam)</option>
+            <option value="48">Otomatis setelah 2 Hari (48 Jam)</option>
+            <option value="168">Otomatis setelah 7 Hari (168 Jam)</option>
+            <option value="custom">Custom (Jam)</option>
+            <option value="0">Nonaktif (Simpan Terus)</option>
+          </select>
+        </div>
+        <div class="field" id="wrapRetHours" style="display:none">
+          <label>Durasi Simpan (Jam)</label>
+          <input id="retHours" type="number" min="0.5" max="8760" step="0.5" value="24">
+        </div>
+        <button id="btnSaveRetention" type="button" class="primary">Simpan Jadwal Otomatis</button>
+        <button id="btnDelAll" type="button" class="danger">Hapus Semua Sekarang</button>
+      </div>
+      <div id="delStatus" class="small" style="margin-top:6px">Aktif: riwayat lebih tua dari 24 jam akan dihapus otomatis.</div>
+    </div>
+    <div class="tw">
+      <table>
+        <thead><tr><th>#</th><th>Waktu</th><th>Hasil</th><th>K</th><th>Voting Rapi / Berantakan</th><th>Durasi (ms)</th></tr></thead>
+        <tbody id="histBody"><tr><td colspan="6">Belum ada riwayat</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let previewTimer = null;
+let configSyncedOnce = false;
+
+$('btnTheme').onclick = () => {
+  const root = document.documentElement;
+  const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  root.setAttribute('data-theme', next);
+  $('btnTheme').textContent = next === 'dark' ? 'Mode Terang' : 'Mode Gelap';
+};
+
+function renderStatus(d) {
+  $('stState').textContent = d.state;
+  $('stCam').textContent = d.camera_connected ? 'Terhubung' : 'Terputus';
+  $('stCamSrc').textContent = `Koneksi Kamera (${d.config?.camera_source ?? 0})`;
+  $('stMotion').textContent = d.motion_detected ? 'Ya' : 'Tidak';
+  $('stCountdown').textContent = d.countdown_remaining.toFixed(1) + ' s';
+  $('stCount').textContent = d.capture_count;
+  $('stError').textContent = d.last_error || '';
+
+  if (d.accuracy_info) {
+    const ai = d.accuracy_info;
+    $('stAccuracy').textContent = ai.active_accuracy.toFixed(2) + '%';
+    $('stAccuracyLabel').textContent = `Akurasi Mesin (K = ${ai.active_k})`;
+  }
+
+  if (!configSyncedOnce && d.config) {
+    configSyncedOnce = true;
+    $('cfgK').value = d.config.k;
+    $('cfgCamSource').value = d.config.camera_source ?? 0;
+    $('cfgSens').value = d.config.sensitivity;
+    $('cfgCountdown').value = d.config.countdown_sec;
+    $('cfgCooldown').value = d.config.cooldown_sec;
+    $('cfgRoiHuman').value = d.config.roi_human.join(', ');
+    $('cfgRoiShoes').value = d.config.roi_shoes.join(', ');
+    if (d.config.history_retention_hours !== undefined) {
+      const h = d.config.history_retention_hours;
+      const presets = ['0', '10', '24', '48', '168'];
+      if (presets.includes(String(h))) {
+        $('retPreset').value = String(h);
+        $('wrapRetHours').style.display = 'none';
+      } else {
+        $('retPreset').value = 'custom';
+        $('retHours').value = h;
+        $('wrapRetHours').style.display = 'grid';
+      }
+      $('delStatus').textContent = h > 0
+        ? `Aktif: riwayat lebih tua dari ${h} jam akan dihapus otomatis.`
+        : 'Hapus otomatis nonaktif.';
+    }
+  }
+
+  $('btnStart').disabled = d.is_monitoring;
+  $('btnStop').disabled = !d.is_monitoring;
+  $('btnManual').disabled = !d.is_monitoring;
+
+  if (d.last_result) {
+    const r = d.last_result;
+    $('resLabel').textContent = r.label;
+    $('resMeta').textContent = `Waktu: ${r.timestamp || '-'} · Durasi: ${r.duration_ms} ms · K = ${r.k}`;
+    $('vR').style.width = r.votes.pct_Rapi + '%';
+    $('vB').style.width = r.votes.pct_Berantakan + '%';
+    $('resVotes').textContent = `Voting tetangga KNN (bukan probabilitas terkalibrasi): Rapi ${r.votes.Rapi}/${r.k} (${r.votes.pct_Rapi}%) · Berantakan ${r.votes.Berantakan}/${r.k} (${r.votes.pct_Berantakan}%)`;
+  }
+  if (d.last_image_b64) {
+    $('lastImg').src = 'data:image/jpeg;base64,' + d.last_image_b64;
+    $('lastImg').hidden = false;
+    $('lastHint').hidden = true;
+  }
+  if (d.history && d.history.length) {
+    $('histBody').innerHTML = d.history.map(h =>
+      `<tr><td>${h.id}</td><td>${h.timestamp}</td><td><b>${h.label}</b></td><td>${h.k}</td><td>${h.votes.pct_Rapi}% / ${h.votes.pct_Berantakan}%</td><td>${h.duration_ms}</td></tr>`
+    ).join('');
+  } else {
+    $('histBody').innerHTML = '<tr><td colspan="6">Belum ada riwayat</td></tr>';
+  }
+}
+
+async function scanCameras() {
+  try {
+    const res = await fetch('/api/cameras');
+    const data = await res.json();
+    $('cfgCamSelect').innerHTML = data.cameras.map(c =>
+      `<option value="${c.source}" ${String(c.source) === String(data.active) ? 'selected' : ''}>${c.label}</option>`
+    ).join('');
+  } catch (e) {}
+}
+scanCameras();
+
+$('cfgCamSelect').onchange = () => {
+  $('cfgCamSource').value = $('cfgCamSelect').value;
+};
+
+$('btnScanCam').onclick = scanCameras;
+
+$('btnSwitchCam').onclick = async () => {
+  const src = $('cfgCamSource').value.trim();
+  if (!src) return;
+  const res = await fetch('/api/config', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({camera_source: src}),
+  });
+  const data = await res.json();
+  if (!res.ok) { $('cfgStatus').textContent = 'Error: ' + (data.detail || res.statusText); return; }
+  $('cfgStatus').textContent = `Sumber kamera diubah ke: ${src}`;
+  renderStatus(data);
+  scanCameras();
+};
+
+$('retPreset').onchange = () => {
+  const v = $('retPreset').value;
+  $('wrapRetHours').style.display = v === 'custom' ? 'grid' : 'none';
+  if (v !== 'custom') $('retHours').value = v;
+};
+
+$('btnSaveRetention').onclick = async () => {
+  const hours = $('retPreset').value === 'custom'
+    ? parseFloat($('retHours').value)
+    : parseFloat($('retPreset').value);
+  if (isNaN(hours) || hours < 0) return;
+  const res = await fetch('/api/config', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({history_retention_hours: hours}),
+  });
+  const st = await res.json();
+  renderStatus(st);
+  $('delStatus').textContent = hours > 0
+    ? `Jadwal tersimpan: riwayat lebih tua dari ${hours} jam dihapus otomatis.`
+    : 'Hapus otomatis dinonaktifkan.';
+};
+
+$('btnDelAll').onclick = async () => {
+  const res = await fetch('/api/history/delete', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({mode: 'all'}),
+  });
+  const data = await res.json();
+  if (res.ok) {
+    $('delStatus').textContent = `Berhasil menghapus ${data.deleted_count} riwayat.`;
+    if (data.status) renderStatus(data.status);
+  }
+};
+
+function connectWS() {
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${proto}//${location.host}/ws/events`);
+  ws.onmessage = ev => renderStatus(JSON.parse(ev.data));
+  ws.onclose = () => setTimeout(connectWS, 2000);
+}
+connectWS();
+
+$('btnStart').onclick = () => fetch('/api/monitoring/start', {method:'POST'}).then(r=>r.json()).then(renderStatus);
+$('btnStop').onclick = () => fetch('/api/monitoring/stop', {method:'POST'}).then(r=>r.json()).then(renderStatus);
+$('btnManual').onclick = () => fetch('/api/capture/manual', {method:'POST'});
+
+$('chkPreview').onchange = async () => {
+  const enabled = $('chkPreview').checked;
+  await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({preview_enabled: enabled})});
+  clearInterval(previewTimer);
+  if (enabled) {
+    $('liveHint').hidden = true;
+    previewTimer = setInterval(() => {
+      $('liveImg').src = '/api/preview/frame?t=' + Date.now();
+      $('liveImg').hidden = false;
+    }, 300);
+  } else {
+    $('liveImg').hidden = true;
+    $('liveHint').hidden = false;
+  }
+};
+
+$('btnSaveCfg').onclick = async () => {
+  const parseRoi = s => s.split(',').map(x => parseFloat(x.trim())).filter(x => !isNaN(x));
+  const body = {
+    k: parseInt($('cfgK').value, 10),
+    camera_source: $('cfgCamSource').value.trim(),
+    sensitivity: parseFloat($('cfgSens').value),
+    countdown_sec: parseFloat($('cfgCountdown').value),
+    cooldown_sec: parseFloat($('cfgCooldown').value),
+    roi_human: parseRoi($('cfgRoiHuman').value),
+    roi_shoes: parseRoi($('cfgRoiShoes').value),
+  };
+  const res = await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const data = await res.json();
+  if (!res.ok) { $('cfgStatus').textContent = 'Error: ' + (data.detail || res.statusText); return; }
+  $('cfgStatus').textContent = 'Pengaturan disimpan.';
+  renderStatus(data);
+};
+
+$('btnUpload').onclick = async () => {
+  const f = $('uploadInput').files[0];
+  if (!f) { $('uploadStatus').textContent = 'Pilih file gambar terlebih dahulu.'; return; }
+  const fd = new FormData();
+  fd.append('file', f);
+  $('uploadStatus').textContent = 'Memproses...';
+  const res = await fetch('/api/predict', {method:'POST', body: fd});
+  const data = await res.json();
+  if (!res.ok) { $('uploadStatus').textContent = 'Error: ' + (data.detail || res.statusText); return; }
+  const pct = (100 * data.vote_count / data.k).toFixed(1);
+  $('uploadStatus').textContent = `Hasil unggahan: ${data.prediction} (${data.vote_count}/${data.k} tetangga · ${pct}%, d_min=${data.nearest_distance}, ${data.inference_ms} ms)`;
+};
+</script>
+</body>
+</html>

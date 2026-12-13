@@ -11,8 +11,13 @@ from sklearn.model_selection import StratifiedKFold, GridSearchCV
 from sklearn.metrics import accuracy_score, precision_recall_fscore_support, confusion_matrix
 
 BASE = Path(__file__).resolve().parent
-CSV_PATH = BASE / 'dataset_11_fitur_sepatu.csv'
-FEATURE_COLS = ['Mean_R','Mean_G','Mean_B','Std_R','Std_G','Std_B','GLCM_Contrast','GLCM_Energy','GLCM_Correlation','GLCM_Entropy','GLCM_Homogeneity']
+CSV_PATH = BASE / 'dataset_24_fitur_sepatu.csv'
+FEATURE_COLS = [
+    'Mean_R','Mean_G','Mean_B','Std_R','Std_G','Std_B',
+    'GLCM_Contrast','GLCM_Energy','GLCM_Correlation','GLCM_Entropy','GLCM_Homogeneity',
+    'Mean_Saturation','Colorfulness','Orientation_Entropy','Center_Edge_Ratio','Spatial_Grid_Std',
+    'HOG_Bin_1','HOG_Bin_2','HOG_Bin_3','HOG_Bin_4','HOG_Bin_5','HOG_Bin_6','HOG_Bin_7','HOG_Bin_8',
+]
 LABELS = ['Rapi','Berantakan']
 KS = [1,3,5,7,9,11]
 SEED = 42
@@ -71,4 +76,4 @@ def train(k=None):
 if __name__ == '__main__':
     import json
     X,y,_,_,_ = read_data()
-    print(json.dumps({'RGB':evaluate(X[:,:6],y),'RGB_GLCM':evaluate(X,y),'deployment_k':search().fit(X,y).best_params_},indent=2))
+    print(json.dumps({'RGB':evaluate(X[:,:6],y),'RGB_GLCM_24':evaluate(X,y),'deployment_k':search().fit(X,y).best_params_},indent=2))

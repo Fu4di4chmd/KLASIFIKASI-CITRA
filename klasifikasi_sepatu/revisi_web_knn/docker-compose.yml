@@ -1,0 +1,12 @@
+services:
+  klasifikasi-sepatu-lab:
+    build: .
+    container_name: klasifikasi_sepatu_lab_utm
+    ports:
+      - "8029:8030"
+    environment:
+      - PORT=8030
+    volumes:
+      - ./dataset:/app/dataset
+      - ./dataset_24_fitur_sepatu.csv:/app/dataset_24_fitur_sepatu.csv
+    restart: unless-stopped
