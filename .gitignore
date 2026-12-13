@@ -20,3 +20,6 @@ __pycache__/
 # Temporary Files
 *.tmp
 *.log
+
+# Referensi Jurnal
+referensi_jurnal/
