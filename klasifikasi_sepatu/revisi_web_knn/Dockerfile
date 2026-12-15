@@ -10,7 +10,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
 
 # Default port (dapat disesuaikan melalui environment variable PORT di docker-compose.yml)
-ENV PORT=8030
-EXPOSE 8030
+ENV PORT=8063
+EXPOSE 8063
 
-CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port ${PORT:-8030}"]
+CMD ["sh", "-c", "uvicorn app:app --host 0.0.0.0 --port ${PORT:-8063}"]

@@ -14,8 +14,9 @@ from io import BytesIO
 from time import perf_counter
 from typing import Any, Dict, List, Optional, Set, Union
 
+import cv2
 import numpy as np
-from fastapi import FastAPI, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
@@ -113,7 +114,7 @@ async def lifespan(app: FastAPI):
         get_accuracy_fn=_get_accuracy_from_main_ml,
         set_k_fn=_set_k_in_main_ml,
         get_k_fn=_get_k_from_main_ml,
-        camera_index=int(os.environ.get("CAMERA_INDEX", 0)),
+        camera_index="browser",
     )
     monitor_service.add_listener(_broadcast_from_thread)
     yield
@@ -137,6 +138,10 @@ class ConfigUpdate(BaseModel):
     preview_enabled: Optional[bool] = None
 
 
+class BrowserStart(BaseModel):
+    preview_enabled: bool = True
+
+
 class HistoryDeleteRequest(BaseModel):
     mode: str = Field(..., pattern="^(all|range|before|older_than)$")
     start_time: Optional[str] = None
@@ -152,6 +157,11 @@ def index():
 @app.get("/motion")
 def index_motion():
     return FileResponse(BASE / "index.html")
+
+
+@app.get("/assets/peringatan_berantakan.mp3")
+def warning_audio():
+    return FileResponse(BASE / "assets" / "peringatan_berantakan.mp3", media_type="audio/mpeg")
 
 
 @app.get("/api/dataset")
@@ -257,24 +267,65 @@ async def get_status():
 
 
 @app.post("/api/monitoring/start")
-async def start_monitoring():
+async def start_monitoring(cfg: BrowserStart):
     assert monitor_service is not None
-    monitor_service.start_monitoring()
-    return monitor_service.get_status()
+    try:
+        token = await run_in_threadpool(monitor_service.start_monitoring, cfg.preview_enabled)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"session": token, "status": monitor_service.get_status()}
 
 
 @app.post("/api/monitoring/stop")
-async def stop_monitoring():
+async def stop_monitoring(request: Request):
     assert monitor_service is not None
-    monitor_service.stop_monitoring()
+    token = request.headers.get("X-Camera-Session", "")
+    if not token:
+        raise HTTPException(403, "Sesi kamera diperlukan.")
+    try:
+        await run_in_threadpool(monitor_service.stop_monitoring, token)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     return monitor_service.get_status()
 
 
-@app.post("/api/capture/manual")
-async def manual_capture():
+@app.post("/api/browser/frame")
+async def browser_frame(request: Request):
     assert monitor_service is not None
-    if not monitor_service.is_monitoring:
-        raise HTTPException(status_code=400, detail="Monitoring belum aktif.")
+    token = request.headers.get("X-Camera-Session", "")
+    if not monitor_service.owns_browser_session(token):
+        raise HTTPException(409, "Sesi kamera tidak aktif.")
+    if request.headers.get("content-type", "").split(";")[0].strip() != "image/jpeg":
+        raise HTTPException(415, "Frame harus berupa JPEG.")
+    data = bytearray()
+    async for chunk in request.stream():
+        data.extend(chunk)
+        if len(data) > 2 * 1024 * 1024:
+            raise HTTPException(413, "Frame terlalu besar.")
+    def decode():
+        try:
+            with Image.open(BytesIO(data)) as im:
+                if im.format != "JPEG" or im.width < 2 or im.height < 2 or im.width * im.height > 2_100_000:
+                    raise ValueError("Resolusi atau format tidak didukung.")
+            frame = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+            if frame is None or not frame.size:
+                raise ValueError("Frame JPEG rusak.")
+            return frame
+        except (ValueError, OSError, cv2.error, Image.DecompressionBombError) as exc:
+            raise HTTPException(400, "Frame JPEG tidak valid.") from exc
+    frame = await run_in_threadpool(decode)
+    if not monitor_service.push_browser_frame(token, frame):
+        raise HTTPException(409, "Sesi kamera sudah berakhir.")
+    return Response(status_code=204)
+
+
+@app.post("/api/capture/manual")
+async def manual_capture(request: Request):
+    assert monitor_service is not None
+    if not monitor_service.owns_browser_session(request.headers.get("X-Camera-Session", "")):
+        raise HTTPException(409, "Sesi monitoring belum aktif.")
+    if not monitor_service.camera_connected:
+        raise HTTPException(409, "Belum ada gambar kamera.")
     monitor_service.trigger_manual_capture()
     return {"ok": True, "message": "Pengambilan foto manual dijadwalkan."}
 
@@ -291,8 +342,7 @@ async def update_config(cfg: ConfigUpdate):
 @app.get("/api/cameras")
 async def list_cameras():
     assert monitor_service is not None
-    cams = await run_in_threadpool(monitor_service.detect_available_cameras, 4)
-    return {"active": monitor_service.camera_source, "cameras": cams}
+    return {"active": "browser", "cameras": [], "mode": "browser"}
 
 
 @app.post("/api/history/delete")
@@ -313,12 +363,12 @@ async def delete_history(req: HistoryDeleteRequest):
 @app.get("/api/preview/frame")
 async def get_preview_frame():
     assert monitor_service is not None
-    if not monitor_service.preview_enabled:
-        raise HTTPException(status_code=404, detail="Preview dinonaktifkan.")
+    if not (monitor_service.preview_enabled and monitor_service.is_monitoring and monitor_service.camera_connected):
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
     jpg = monitor_service.get_latest_preview_jpeg()
     if not jpg:
-        raise HTTPException(status_code=404, detail="Frame belum tersedia.")
-    return Response(content=jpg, media_type="image/jpeg")
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+    return Response(content=jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.websocket("/ws/events")
@@ -413,4 +463,4 @@ async def esp32_led(url: str = "http://192.168.4.1", state: str = "off"):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 8030)))
+    uvicorn.run(app, host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", 8063)))

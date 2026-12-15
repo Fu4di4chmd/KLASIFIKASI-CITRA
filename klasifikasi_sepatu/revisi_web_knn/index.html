@@ -47,6 +47,7 @@ th{background:var(--code);color:var(--mut);position:sticky;top:0}
       <button id="btnStop" class="danger" disabled>Berhenti</button>
       <button id="btnManual" disabled>Ambil Foto Manual</button>
       <button id="btnTheme">Mode Terang</button>
+      <button id="btnEnableAlarm">Aktifkan Suara</button>
     </div>
   </div>
 
@@ -54,13 +55,14 @@ th{background:var(--code);color:var(--mut);position:sticky;top:0}
     <h2>Status Sistem Real-Time (FSM) &amp; Akurasi Mesin KNN</h2>
     <div class="kpi">
       <div><b id="stState">IDLE</b><span>State FSM</span></div>
-      <div><b id="stCam">Terputus</b><span id="stCamSrc">Koneksi Kamera (0)</span></div>
+      <div><b id="stCam">Terputus</b><span id="stCamSrc">Koneksi Kamera Browser</span></div>
       <div><b id="stMotion">Tidak</b><span>Deteksi Gerakan</span></div>
       <div><b id="stAccuracy">- %</b><span id="stAccuracyLabel">Akurasi Mesin (K = 1)</span></div>
       <div><b id="stCountdown">0.0 s</b><span>Countdown Stabil</span></div>
       <div><b id="stCount">0</b><span>Jumlah Pengambilan</span></div>
     </div>
     <p id="stError" class="small" style="color:#f08b8b;margin:0"></p>
+    <p id="alarmStatus" class="small" role="status">Peringatan suara: aktifkan dengan Mulai Monitoring.</p>
   </section>
 
   <div class="grid2">
@@ -68,7 +70,7 @@ th{background:var(--code);color:var(--mut);position:sticky;top:0}
       <h2>Preview Kamera &amp; Hasil Klasifikasi Terakhir</h2>
       <div class="toolbar">
         <label style="display:flex;align-items:center;gap:6px;font-size:13px">
-          <input type="checkbox" id="chkPreview"> Aktifkan Preview Kamera
+          <input type="checkbox" id="chkPreview" checked> Aktifkan Preview Kamera
         </label>
       </div>
       <div class="grid2" style="gap:12px">
@@ -94,14 +96,14 @@ th{background:var(--code);color:var(--mut);position:sticky;top:0}
       <div class="toolbar">
         <div class="field" style="flex:1.4">
           <label>Pilih Kamera Terdeteksi</label>
-          <select id="cfgCamSelect"><option value="0">Kamera 0</option></select>
+          <select id="cfgCamSelect"><option value="">Kamera default browser</option></select>
         </div>
-        <button id="btnScanCam" type="button">Scan Kamera</button>
+        <button id="btnScanCam" type="button">Izinkan / Scan Kamera</button>
       </div>
       <div class="toolbar">
         <div class="field" style="flex:1.4">
-          <label>Sumber Kamera (Index 0, 1, ... atau URL RTSP/HTTP)</label>
-          <input id="cfgCamSource" value="0" placeholder="0 atau rtsp://...">
+          <label>Kamera terpilih</label>
+          <input id="cfgCamSource" value="Kamera default browser" readonly>
         </div>
         <button id="btnSwitchCam" type="button" class="primary">Ubah Kamera</button>
       </div>
@@ -163,9 +165,216 @@ th{background:var(--code);color:var(--mut);position:sticky;top:0}
   </section>
 </div>
 
+<video id="browserVideo" autoplay muted playsinline hidden></video>
 <script>
 const $ = id => document.getElementById(id);
 let previewTimer = null;
+let cameraStream = null, cameraSession = null, frameTimer = null;
+let generation = 0, busyCamera = false, serverMonitoring = false;
+let selectedDevice = '', selectedLabel = 'Kamera default browser';
+let previewURL = null, previewPending = false;
+const captureCanvas = document.createElement('canvas');
+const captureCtx = captureCanvas.getContext('2d', {alpha:false});
+// Alarm diputar di browser, bukan di container Docker.
+let alarmContext = null, alarmBuffer = null, alarmReady = null;
+let alarmNextTime = 0, alarmEpoch = 0, lastAlarmCapture = 0;
+const alarmSources = new Set();
+function alarmStatus(message) { $('alarmStatus').textContent = 'Peringatan suara: ' + message; }
+function enableAlarm() {
+  // Dipanggil langsung dari klik pengguna agar memenuhi kebijakan autoplay.
+  try {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) throw new Error('Web Audio tidak didukung browser.');
+    if (!alarmContext) alarmContext = new AudioContextClass();
+    const resumed = alarmContext.resume();
+    if (!alarmBuffer) {
+      const ctx = alarmContext;
+      alarmReady = Promise.all([resumed, fetch('/assets/peringatan_berantakan.mp3').then(r => {
+        if (!r.ok) throw new Error('File audio tidak tersedia (HTTP ' + r.status + ').');
+        return r.arrayBuffer();
+      }).then(b => ctx.decodeAudioData(b))]).then(([,buffer]) => {alarmBuffer = buffer; return buffer;});
+    } else alarmReady = resumed.then(() => alarmBuffer);
+    alarmReady.then(() => alarmStatus('aktif — 3 kali untuk setiap hasil Berantakan.')).catch(e => alarmStatus('gagal: ' + e.message + ' Klik Aktifkan Suara untuk mencoba lagi.'));
+  } catch(e) { alarmStatus(e.message); }
+}
+function stopAlarm() {
+  alarmEpoch++;
+  for (const source of alarmSources) { try { source.stop(); } catch(_) {} }
+  alarmSources.clear();
+  alarmNextTime = 0;
+}
+async function playAlarmThreeTimes() {
+  const epoch = alarmEpoch, token = cameraSession;
+  try {
+    if (!alarmReady) throw new Error('Klik Aktifkan Suara.');
+    const buffer = await alarmReady;
+    if (epoch !== alarmEpoch || !token || token !== cameraSession) return;
+    if (alarmContext.state !== 'running') throw new Error('Suara diblokir browser. Klik Aktifkan Suara.');
+    // Jadwalkan tiga salinan utuh; hasil baru mengantre, tidak bertumpuk.
+    let start = Math.max(alarmContext.currentTime + 0.03, alarmNextTime);
+    for (let i = 0; i < 3; i++) {
+      const source = alarmContext.createBufferSource();
+      source.buffer = buffer;
+      source.connect(alarmContext.destination);
+      alarmSources.add(source);
+      source.onended = () => { alarmSources.delete(source); source.disconnect(); };
+      source.start(start);
+      start += buffer.duration + 0.25;
+    }
+    alarmNextTime = start;
+    alarmStatus('aktif — peringatan Berantakan dijadwalkan 3 kali.');
+  } catch(e) { alarmStatus(e.message || String(e)); }
+}
+function checkAlarmResult(d) {
+  if (!cameraSession || !d.is_monitoring || !d.last_result) return;
+  const count = Number(d.capture_count);
+  if (!Number.isSafeInteger(count) || count <= lastAlarmCapture) return;
+  lastAlarmCapture = count;
+  if (String(d.last_result.label).trim().toLowerCase() === 'berantakan') playAlarmThreeTimes();
+}
+$('btnEnableAlarm').onclick = enableAlarm;
+
+function updateCameraButtons() {
+  $('btnStart').disabled = busyCamera || serverMonitoring || !!cameraSession;
+  $('btnStop').disabled = busyCamera || !cameraSession;
+  $('btnManual').disabled = busyCamera || !cameraSession || !serverMonitoring || $('stCam').textContent !== 'Terhubung';
+  $('btnSwitchCam').disabled = busyCamera;
+  $('btnScanCam').disabled = busyCamera;
+}
+function setCameraBusy(v) { busyCamera = v; updateCameraButtons(); }
+function mediaAPI() {
+  if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error('Akses kamera membutuhkan HTTPS atau localhost.');
+  return navigator.mediaDevices;
+}
+async function jsonAPI(path, opts={}) {
+  const res = await fetch(path, opts);
+  const d = await res.json();
+  if (!res.ok) throw new Error(typeof d.detail === 'string' ? d.detail : res.statusText);
+  return d;
+}
+const jsonPost = body => ({method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+function showCamError(e) { $('cfgStatus').textContent = 'Kamera: ' + (e.message || e); }
+function clearPreview() {
+  $('liveImg').hidden = true;
+  $('liveImg').removeAttribute('src');
+  $('liveHint').hidden = false;
+  $('liveHint').textContent = $('chkPreview').checked ? 'Menunggu gambar kamera' : 'Preview nonaktif';
+  if (previewURL) URL.revokeObjectURL(previewURL);
+  previewURL = null;
+}
+function releaseLocal() {
+  stopAlarm();
+  generation++;
+  clearTimeout(frameTimer); frameTimer = null;
+  clearInterval(previewTimer); previewTimer = null;
+  if (cameraStream) cameraStream.getTracks().forEach(t=>t.stop());
+  cameraStream = null;
+  $('browserVideo').srcObject = null;
+  clearPreview();
+}
+async function stopCamera() {
+  const token = cameraSession;
+  cameraSession = null;
+  releaseLocal();
+  if (token) {
+    try { renderStatus(await jsonAPI('/api/monitoring/stop', {method:'POST',headers:{'X-Camera-Session':token}})); }
+    catch(e) { showCamError(e); try {renderStatus(await jsonAPI('/api/status'));} catch(_) {} }
+  }
+  updateCameraButtons();
+}
+async function refreshDeviceList() {
+  const devices = (await mediaAPI().enumerateDevices()).filter(d=>d.kind==='videoinput');
+  const select = $('cfgCamSelect');
+  const previous = select.value || selectedDevice;
+  select.replaceChildren(new Option('Kamera default browser',''));
+  devices.forEach((d,i)=>{ if(d.deviceId) select.add(new Option(d.label || `Kamera ${i+1}`, d.deviceId)); });
+  if ([...select.options].some(o=>o.value===previous)) select.value = previous;
+  else select.value = '';
+  if (!cameraSession) $('cfgCamSource').value = select.selectedOptions[0]?.textContent || 'Kamera default browser';
+  return devices;
+}
+async function openSelectedCamera() {
+  const chosen = $('cfgCamSelect').value;
+  const video = $('browserVideo');
+  const constraints = {width:{ideal:1280},height:{ideal:720},frameRate:{ideal:15,max:30}};
+  if (chosen) constraints.deviceId = {exact:chosen};
+  const stream = await mediaAPI().getUserMedia({audio:false,video:constraints});
+  cameraStream = stream;
+  video.srcObject = stream;
+  await video.play();
+  const track = stream.getVideoTracks()[0];
+  selectedDevice = track.getSettings().deviceId || chosen;
+  selectedLabel = track.label || 'Kamera browser';
+  await refreshDeviceList();
+  if ([...$('cfgCamSelect').options].some(o=>o.value===selectedDevice)) $('cfgCamSelect').value=selectedDevice;
+  $('cfgCamSource').value = selectedLabel;
+  track.addEventListener('ended', async ()=>{
+    if (cameraStream !== stream) return;
+    await stopCamera();
+    showCamError(new Error('Kamera terputus. Scan dan pilih kembali.'));
+  });
+}
+async function previewTick(g) {
+  if (g!==generation || !cameraSession || !$('chkPreview').checked || previewPending) return;
+  previewPending=true;
+  try {
+    const res=await fetch('/api/preview/frame',{cache:'no-store'});
+    if(res.status!==200) {if(g===generation) clearPreview();return;}
+    const blob=await res.blob();
+    if(g!==generation || !$('chkPreview').checked) return;
+    const old=previewURL; previewURL=URL.createObjectURL(blob);
+    $('liveImg').src=previewURL; $('liveImg').hidden=false; $('liveHint').hidden=true;
+    if(old) URL.revokeObjectURL(old);
+  } catch(e) {} finally {previewPending=false;}
+}
+function startPreviewTimer() {
+  clearInterval(previewTimer);
+  if(cameraSession && $('chkPreview').checked) {
+    const g=generation; previewTimer=setInterval(()=>previewTick(g),500); previewTick(g);
+  } else clearPreview();
+}
+async function sendFrame(g) {
+  if(g!==generation || !cameraSession || !cameraStream) return;
+  const t0=performance.now(), token=cameraSession, video=$('browserVideo');
+  try {
+    if(video.readyState>=2 && video.videoWidth>0) {
+      const scale=Math.min(1,1280/video.videoWidth,720/video.videoHeight);
+      captureCanvas.width=Math.max(2,Math.round(video.videoWidth*scale));
+      captureCanvas.height=Math.max(2,Math.round(video.videoHeight*scale));
+      captureCtx.drawImage(video,0,0,captureCanvas.width,captureCanvas.height);
+      const blob=await new Promise(resolve=>captureCanvas.toBlob(resolve,'image/jpeg',0.75));
+      if(g!==generation || token!==cameraSession) return;
+      if(!blob) throw new Error('Gagal membuat JPEG.');
+      const controller=new AbortController();
+      const timeout=setTimeout(()=>controller.abort(),8000);
+      let res;
+      try {res=await fetch('/api/browser/frame',{method:'POST',headers:{'Content-Type':'image/jpeg','X-Camera-Session':token},body:blob,signal:controller.signal});}
+      finally {clearTimeout(timeout);}
+      if(!res.ok) throw new Error('Pengiriman frame gagal (HTTP '+res.status+').');
+    }
+  } catch(e) {
+    if(g===generation) {await stopCamera();showCamError(e);}
+    return;
+  }
+  if(g===generation && cameraSession) frameTimer=setTimeout(()=>sendFrame(g),Math.max(20,250-(performance.now()-t0)));
+}
+async function startCamera() {
+  releaseLocal();
+  try {
+    await openSelectedCamera();
+    const data=await jsonAPI('/api/monitoring/start',jsonPost({preview_enabled:$('chkPreview').checked}));
+    cameraSession=data.session;
+    lastAlarmCapture = Number(data.status.capture_count) || 0;
+    renderStatus(data.status);
+    $('cfgStatus').textContent='Kamera aktif: '+selectedLabel;
+    startPreviewTimer();
+    sendFrame(generation);
+  } catch(e) {await stopCamera();showCamError(e);}
+}
+window.addEventListener('pagehide',()=>{
+  const token=cameraSession; cameraSession=null; releaseLocal();
+  if(token) fetch('/api/monitoring/stop',{method:'POST',headers:{'X-Camera-Session':token},keepalive:true}).catch(()=>{});
+});
 let configSyncedOnce = false;
 
 $('btnTheme').onclick = () => {
@@ -176,9 +385,10 @@ $('btnTheme').onclick = () => {
 };
 
 function renderStatus(d) {
+  checkAlarmResult(d);
   $('stState').textContent = d.state;
   $('stCam').textContent = d.camera_connected ? 'Terhubung' : 'Terputus';
-  $('stCamSrc').textContent = `Koneksi Kamera (${d.config?.camera_source ?? 0})`;
+  $('stCamSrc').textContent = cameraSession ? selectedLabel : 'Koneksi Kamera Browser';
   $('stMotion').textContent = d.motion_detected ? 'Ya' : 'Tidak';
   $('stCountdown').textContent = d.countdown_remaining.toFixed(1) + ' s';
   $('stCount').textContent = d.capture_count;
@@ -193,7 +403,6 @@ function renderStatus(d) {
   if (!configSyncedOnce && d.config) {
     configSyncedOnce = true;
     $('cfgK').value = d.config.k;
-    $('cfgCamSource').value = d.config.camera_source ?? 0;
     $('cfgSens').value = d.config.sensitivity;
     $('cfgCountdown').value = d.config.countdown_sec;
     $('cfgCooldown').value = d.config.cooldown_sec;
@@ -216,9 +425,8 @@ function renderStatus(d) {
     }
   }
 
-  $('btnStart').disabled = d.is_monitoring;
-  $('btnStop').disabled = !d.is_monitoring;
-  $('btnManual').disabled = !d.is_monitoring;
+  serverMonitoring = d.is_monitoring;
+  updateCameraButtons();
 
   if (d.last_result) {
     const r = d.last_result;
@@ -243,36 +451,31 @@ function renderStatus(d) {
 }
 
 async function scanCameras() {
+  if(busyCamera) return;
+  setCameraBusy(true);
   try {
-    const res = await fetch('/api/cameras');
-    const data = await res.json();
-    $('cfgCamSelect').innerHTML = data.cameras.map(c =>
-      `<option value="${c.source}" ${String(c.source) === String(data.active) ? 'selected' : ''}>${c.label}</option>`
-    ).join('');
-  } catch (e) {}
+    const api=mediaAPI();
+    if(!cameraStream) {
+      const probe=await api.getUserMedia({audio:false,video:true});
+      try {await refreshDeviceList();} finally {probe.getTracks().forEach(t=>t.stop());}
+    } else await refreshDeviceList();
+    $('cfgStatus').textContent='Daftar kamera browser diperbarui.';
+  } catch(e) {showCamError(e);} finally {setCameraBusy(false);}
 }
-scanCameras();
-
-$('cfgCamSelect').onchange = () => {
-  $('cfgCamSource').value = $('cfgCamSelect').value;
+$('cfgCamSelect').onchange=()=>{$('cfgCamSource').value=$('cfgCamSelect').selectedOptions[0]?.textContent || 'Kamera default browser';};
+$('btnScanCam').onclick=scanCameras;
+$('btnSwitchCam').onclick=async()=>{
+  if(busyCamera) return;
+  setCameraBusy(true);
+  try {
+    if(cameraSession) {await stopCamera(); await startCamera();}
+    else $('cfgStatus').textContent='Kamera dipilih. Klik Mulai Monitoring untuk membuka kamera.';
+  } finally {setCameraBusy(false);}
 };
-
-$('btnScanCam').onclick = scanCameras;
-
-$('btnSwitchCam').onclick = async () => {
-  const src = $('cfgCamSource').value.trim();
-  if (!src) return;
-  const res = await fetch('/api/config', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({camera_source: src}),
-  });
-  const data = await res.json();
-  if (!res.ok) { $('cfgStatus').textContent = 'Error: ' + (data.detail || res.statusText); return; }
-  $('cfgStatus').textContent = `Sumber kamera diubah ke: ${src}`;
-  renderStatus(data);
-  scanCameras();
-};
+if(navigator.mediaDevices) {
+  refreshDeviceList().catch(()=>{});
+  navigator.mediaDevices.addEventListener('devicechange',()=>refreshDeviceList().catch(()=>{}));
+}
 
 $('retPreset').onchange = () => {
   const v = $('retPreset').value;
@@ -318,31 +521,35 @@ function connectWS() {
 }
 connectWS();
 
-$('btnStart').onclick = () => fetch('/api/monitoring/start', {method:'POST'}).then(r=>r.json()).then(renderStatus);
-$('btnStop').onclick = () => fetch('/api/monitoring/stop', {method:'POST'}).then(r=>r.json()).then(renderStatus);
-$('btnManual').onclick = () => fetch('/api/capture/manual', {method:'POST'});
-
-$('chkPreview').onchange = async () => {
-  const enabled = $('chkPreview').checked;
-  await fetch('/api/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({preview_enabled: enabled})});
-  clearInterval(previewTimer);
-  if (enabled) {
-    $('liveHint').hidden = true;
-    previewTimer = setInterval(() => {
-      $('liveImg').src = '/api/preview/frame?t=' + Date.now();
-      $('liveImg').hidden = false;
-    }, 300);
-  } else {
-    $('liveImg').hidden = true;
-    $('liveHint').hidden = false;
-  }
+$('btnStart').onclick=async()=>{
+  if(busyCamera) return;
+  enableAlarm();
+  setCameraBusy(true);
+  try {await startCamera();} finally {setCameraBusy(false);}
 };
+$('btnStop').onclick=async()=>{
+  if(busyCamera) return;
+  setCameraBusy(true);
+  try {await stopCamera();} finally {setCameraBusy(false);}
+};
+$('btnManual').onclick=async()=>{
+  if(!cameraSession) return;
+  try {await jsonAPI('/api/capture/manual',{method:'POST',headers:{'X-Camera-Session':cameraSession}});}
+  catch(e) {showCamError(e);}
+};
+$('chkPreview').onchange=async()=>{
+  if(cameraSession) {
+    try {await jsonAPI('/api/config',jsonPost({preview_enabled:$('chkPreview').checked}));}
+    catch(e) {showCamError(e);}
+  }
+  startPreviewTimer();
+};
+fetch('/api/status').then(r=>r.json()).then(renderStatus).catch(()=>{});
 
 $('btnSaveCfg').onclick = async () => {
   const parseRoi = s => s.split(',').map(x => parseFloat(x.trim())).filter(x => !isNaN(x));
   const body = {
     k: parseInt($('cfgK').value, 10),
-    camera_source: $('cfgCamSource').value.trim(),
     sensitivity: parseFloat($('cfgSens').value),
     countdown_sec: parseFloat($('cfgCountdown').value),
     cooldown_sec: parseFloat($('cfgCooldown').value),

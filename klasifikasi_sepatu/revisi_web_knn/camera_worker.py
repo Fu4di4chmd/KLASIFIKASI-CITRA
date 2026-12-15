@@ -4,6 +4,7 @@ Terpisah dari modul Machine Learning; menerima fungsi klasifikasi lewat dependen
 
 import base64
 import queue
+import secrets
 import threading
 import time
 from datetime import datetime, timedelta
@@ -43,13 +44,15 @@ class CameraMonitorService:
         self._get_accuracy_fn = get_accuracy_fn
         self._set_k_fn = set_k_fn
         self._get_k_fn = get_k_fn
-        self.camera_source: Union[int, str] = camera_index
+        self.camera_source: Union[int, str] = "browser"
         self.detector = MotionAndPresenceDetector(sensitivity=0.5, use_human_check=False)
 
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._manual_capture_event = threading.Event()
-        self._camera_switch_event = threading.Event()
+        self._browser_frames: queue.Queue = queue.Queue(maxsize=1)
+        self._browser_session: Optional[str] = None
+        self._last_browser_frame = 0.0
         self._thread: Optional[threading.Thread] = None
 
         # Konfigurasi default
@@ -148,13 +151,9 @@ class CameraMonitorService:
         if "k" in cfg and cfg["k"] is not None:
             self._set_k_fn(int(cfg["k"]))
 
-        switch_cam = False
+        if "camera_source" in cfg and cfg["camera_source"] not in (None, "browser"):
+            raise ValueError("Pilih kamera melalui browser website.")
         with self._lock:
-            if "camera_source" in cfg and cfg["camera_source"] is not None and str(cfg["camera_source"]).strip() != "":
-                new_src = self._parse_camera_source(cfg["camera_source"])
-                if new_src != self.camera_source:
-                    self.camera_source = new_src
-                    switch_cam = True
             if "sensitivity" in cfg and cfg["sensitivity"] is not None:
                 self.detector.set_sensitivity(float(cfg["sensitivity"]))
             if "countdown_sec" in cfg and cfg["countdown_sec"] is not None:
@@ -170,29 +169,12 @@ class CameraMonitorService:
                 self.roi_shoes = tuple(float(v) for v in cfg["roi_shoes"])  # type: ignore
             if "preview_enabled" in cfg and cfg["preview_enabled"] is not None:
                 self.preview_enabled = bool(cfg["preview_enabled"])
-        if switch_cam:
-            self._camera_switch_event.set()
         self._notify()
         return self.get_status()
 
-    def detect_available_cameras(self, max_index: int = 4) -> List[Dict[str, Any]]:
-        """Deteksi indeks kamera lokal yang tersedia tanpa memutus kamera yang sedang aktif."""
-        with self._lock:
-            active_src = self.camera_source
-            active_connected = self.camera_connected
-
-        cameras: List[Dict[str, Any]] = []
-        for idx in range(max_index + 1):
-            if active_connected and active_src == idx:
-                cameras.append({"source": idx, "label": f"Kamera {idx} (Aktif)"})
-                continue
-            cap = cv2.VideoCapture(idx)
-            if cap.isOpened():
-                cameras.append({"source": idx, "label": f"Kamera {idx}"})
-            cap.release()
-        if not any(c["source"] == active_src for c in cameras):
-            cameras.insert(0, {"source": active_src, "label": f"Kamera {active_src} (Terpilih)"})
-        return cameras
+    def detect_available_cameras(self) -> List[Dict[str, Any]]:
+        """Perangkat kamera hanya dapat dienumerasi oleh browser pengguna."""
+        return []
 
     @staticmethod
     def _parse_dt(val: Optional[str]) -> Optional[datetime]:
@@ -265,52 +247,95 @@ class CameraMonitorService:
         self._notify()
         return {"deleted_count": deleted, "remaining_count": remaining}
 
-    def start_monitoring(self) -> None:
+    @staticmethod
+    def _drain(q: queue.Queue) -> None:
+        while True:
+            try:
+                q.get_nowait()
+            except queue.Empty:
+                return
+
+    def start_monitoring(self, preview_enabled: bool = True) -> str:
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
-                return
+                raise ValueError("Monitoring masih aktif pada browser lain atau sedang berhenti.")
             self._stop_event.clear()
+            self._manual_capture_event.clear()
+            self._drain(self._browser_frames)
+            self._drain(self._preview_queue)
+            self._latest_preview_jpeg = None
+            self._browser_session = secrets.token_urlsafe(32)
+            self._last_browser_frame = time.monotonic()
+            self.preview_enabled = preview_enabled
+            self.detector = MotionAndPresenceDetector(
+                sensitivity=self.detector.sensitivity, use_human_check=False
+            )
             self.is_monitoring = True
-            self.state = SystemState.IDLE
-            self.last_error = None
-            self._thread = threading.Thread(target=self._run_loop, daemon=True, name="CameraMonitorWorker")
-            self._thread.start()
-        self._notify()
-
-    def stop_monitoring(self) -> None:
-        self._stop_event.set()
-        if self._thread is not None:
-            self._thread.join(timeout=3.0)
-        with self._lock:
-            self.is_monitoring = False
             self.camera_connected = False
             self.motion_detected = False
             self.human_present = False
             self.countdown_remaining = 0.0
             self.state = SystemState.IDLE
+            self.last_error = None
+            token = self._browser_session
+            self._thread = threading.Thread(target=self._browser_worker_entry, daemon=True, name="CameraMonitorWorker")
+            self._thread.start()
         self._notify()
+        return token
+
+    def owns_browser_session(self, token: str) -> bool:
+        with self._lock:
+            return bool(token and self._browser_session and secrets.compare_digest(token, self._browser_session) and not self._stop_event.is_set())
+
+    def push_browser_frame(self, token: str, frame: np.ndarray) -> bool:
+        with self._lock:
+            if not (token and self._browser_session and secrets.compare_digest(token, self._browser_session)) or self._stop_event.is_set():
+                return False
+            self._last_browser_frame = time.monotonic()
+            self._drain(self._browser_frames)
+            self._browser_frames.put_nowait((self._last_browser_frame, frame))
+            return True
+
+    def stop_monitoring(self, token: Optional[str] = None) -> None:
+        with self._lock:
+            if token is not None and (not self._browser_session or not secrets.compare_digest(token, self._browser_session)):
+                raise ValueError("Sesi kamera tidak aktif.")
+            self._stop_event.set()
+            worker = self._thread
+        if worker is not None and worker is not threading.current_thread():
+            worker.join(timeout=3.0)
+
+    def _browser_worker_entry(self) -> None:
+        try:
+            self._run_loop()
+        except Exception as exc:
+            with self._lock:
+                self.last_error = str(exc)
+        finally:
+            with self._lock:
+                self.is_monitoring = False
+                self.camera_connected = False
+                self.motion_detected = False
+                self.human_present = False
+                self.countdown_remaining = 0.0
+                self.state = SystemState.ERROR if self.last_error else SystemState.IDLE
+                self._browser_session = None
+                self._drain(self._browser_frames)
+                self._drain(self._preview_queue)
+                self._latest_preview_jpeg = None
+                self._manual_capture_event.clear()
+            self._notify()
 
     def trigger_manual_capture(self) -> None:
         self._manual_capture_event.set()
 
     def get_latest_preview_jpeg(self) -> Optional[bytes]:
-        try:
-            while not self._preview_queue.empty():
-                self._latest_preview_jpeg = self._preview_queue.get_nowait()
-        except queue.Empty:
-            pass
-        return self._latest_preview_jpeg
-
-    def _open_camera(self) -> Optional[cv2.VideoCapture]:
         with self._lock:
-            src = self.camera_source
-        cap = cv2.VideoCapture(src)
-        if not cap.isOpened():
-            cap.release()
-            return None
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
-        return cap
+            try:
+                while True:
+                    self._latest_preview_jpeg = self._preview_queue.get_nowait()
+            except queue.Empty:
+                return self._latest_preview_jpeg
 
     def _draw_rois_for_preview(self, frame: np.ndarray) -> bytes:
         vis = frame.copy()
@@ -323,7 +348,6 @@ class CameraMonitorService:
         return buf.tobytes() if ok else b""
 
     def _run_loop(self) -> None:
-        cap: Optional[cv2.VideoCapture] = None
         stable_start_mono: Optional[float] = None
         cooldown_start_mono: Optional[float] = None
         last_prune_mono: float = time.monotonic()
@@ -331,43 +355,42 @@ class CameraMonitorService:
 
         while not self._stop_event.is_set():
             loop_t0 = time.monotonic()
-
-            if self._camera_switch_event.is_set():
-                self._camera_switch_event.clear()
-                if cap is not None:
-                    cap.release()
-                    cap = None
-
-            if cap is None or not cap.isOpened():
-                with self._lock:
-                    self.camera_connected = False
-                    self.state = SystemState.ERROR
-                    self.last_error = "Kamera tidak terhubung. Mencoba reconnect..."
-                self._notify()
-                cap = self._open_camera()
-                if cap is None:
-                    self._stop_event.wait(2.0)
-                    continue
-                with self._lock:
-                    self.camera_connected = True
-                    self.last_error = None
-                    self.state = SystemState.IDLE
-                self._notify()
-
             try:
-                ret, frame = cap.read()
-            except cv2.error as exc:
+                received_at, frame = self._browser_frames.get(timeout=0.5)
+            except queue.Empty:
+                changed = False
                 with self._lock:
-                    self.last_error = str(exc)
-                    self.camera_connected = False
-                cap.release()
-                cap = None
-                self._stop_event.wait(0.5)
+                    age = time.monotonic() - self._last_browser_frame
+                    if age >= 15.0:
+                        self.last_error = "Tidak ada frame browser selama 15 detik. Mulai monitoring kembali."
+                        return
+                    if age >= 2.0 and self.camera_connected:
+                        self.camera_connected = False
+                        self.state = SystemState.IDLE
+                        self.motion_detected = False
+                        self.human_present = False
+                        self.countdown_remaining = 0.0
+                        self._latest_preview_jpeg = None
+                        self._drain(self._preview_queue)
+                        stable_start_mono = None
+                        cooldown_start_mono = None
+                        self._manual_capture_event.clear()
+                        changed = True
+                if changed:
+                    self._notify()
                 continue
-            if not ret or frame is None:
-                cap.release()
-                cap = None
+            if self._stop_event.is_set() or time.monotonic() - received_at > 2.0:
                 continue
+            with self._lock:
+                reconnect = not self.camera_connected
+                self.camera_connected = True
+                self.last_error = None
+                if reconnect:
+                    self.detector = MotionAndPresenceDetector(
+                        sensitivity=self.detector.sensitivity, use_human_check=False
+                    )
+            if reconnect:
+                self._notify()
 
             if self.preview_enabled:
                 jpg = self._draw_rois_for_preview(frame)
@@ -381,7 +404,7 @@ class CameraMonitorService:
 
             if self._manual_capture_event.is_set():
                 self._manual_capture_event.clear()
-                self._execute_capture_and_classify(cap, frame)
+                self._execute_capture_and_classify(frame)
                 cooldown_start_mono = time.monotonic()
                 with self._lock:
                     self.state = SystemState.COOLDOWN
@@ -434,7 +457,7 @@ class CameraMonitorService:
                             self.countdown_remaining = 0.0
 
             if self.state == SystemState.CAPTURING:
-                self._execute_capture_and_classify(cap, frame)
+                self._execute_capture_and_classify(frame)
                 cooldown_start_mono = time.monotonic()
                 with self._lock:
                     self.state = SystemState.COOLDOWN
@@ -453,10 +476,7 @@ class CameraMonitorService:
             sleep_for = max(0.01, frame_interval - elapsed_loop)
             self._stop_event.wait(sleep_for)
 
-        if cap is not None:
-            cap.release()
-
-    def _execute_capture_and_classify(self, cap: cv2.VideoCapture, fallback_frame: np.ndarray) -> None:
+    def _execute_capture_and_classify(self, fallback_frame: np.ndarray) -> None:
         with self._lock:
             self.state = SystemState.CAPTURING
         self._notify()
